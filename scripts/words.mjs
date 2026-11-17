@@ -124,6 +124,8 @@ function validate(c) {
     errors.push('hanzi must be Chinese characters (patterns as "以…为…", pairs as "浓 / 淡")');
   if (!c.pinyin?.trim()) errors.push("missing pinyin");
   if (!c.english?.trim()) errors.push("missing english");
+  // English is the question on the EN→汉 side: Chinese characters there would give the answer away.
+  if (/\p{Script=Han}/u.test(c.english ?? "")) errors.push("english contains Chinese characters (use pinyin instead)");
   if (!c.emoji?.trim()) errors.push("missing emoji");
   const s = Array.isArray(c.sentences) ? c.sentences : [];
   if (s.length < 4) errors.push(`only ${s.length} sentence(s), need 4–6`);
@@ -132,6 +134,7 @@ function validate(c) {
     const [zh, en] = Array.isArray(pair) ? pair : [];
     if (!zh || !containsWord(zh, c.hanzi)) errors.push(`sentence ${i + 1} doesn't contain ${c.hanzi}`);
     if (!en?.trim()) errors.push(`sentence ${i + 1} has no English`);
+    else if (/\p{Script=Han}/u.test(en)) errors.push(`sentence ${i + 1}'s English contains Chinese characters (use pinyin)`);
     if (zh && seen.has(zh)) errors.push(`sentence ${i + 1} is a duplicate`);
     seen.add(zh);
   }

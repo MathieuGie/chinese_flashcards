@@ -63,7 +63,8 @@ few entries there first.
 - **pinyin**: tone marks, syllables of one word joined (`luóxuán`); idioms and longer
   phrases spaced naturally (`yúfū yúfù`, `miù yǐ qiān lǐ`). Must agree with CC-CEDICT
   for the sense you chose.
-- **english**: the 1–3 most useful senses, separated by `;`, concise. Pick the
+- **english**: no Chinese characters (it's the question on the EN→汉 side) — write
+  related words in pinyin ("as in yōngróng"). The 1–3 most useful senses, separated by `;`, concise. Pick the
   everyday sense first; follow the user's note if there is one.
 - **emoji**: the user's emoji if given, otherwise one vivid emoji that works as a
   memory hook.
@@ -72,7 +73,7 @@ few entries there first.
 - **sentences**: exactly **6** pairs. Each must contain the word exactly as written.
   Natural modern Mandarin, mostly HSK 3–5 vocabulary, 8–25 characters, varied
   contexts and grammar positions, ending with Chinese punctuation (。！？). English
-  is a natural translation, not word-for-word.
+  is a natural translation, not word-for-word, with no Chinese characters in it.
 - Single characters (e.g. 雍, 措) that rarely stand alone: give the meaning, and
   use sentences with the common words containing it, noted in `notes`.
 
