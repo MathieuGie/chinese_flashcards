@@ -272,8 +272,8 @@ export default function QuizPage() {
                   ? "Not graded (stroke data unavailable)."
                   : written.correct
                     ? written.mistakes === 0
-                      ? "Perfect — every stroke right."
-                      : `Remembered (${written.mistakes} small mistake${written.mistakes === 1 ? "" : "s"}).`
+                      ? "Perfect — recognised straight away."
+                      : `Remembered (${written.mistakes} character${written.mistakes === 1 ? "" : "s"} looked a bit like something else).`
                     : `Needs practice: ${written.needed.join(" ")} — it will come back soon.`}
               </div>
             )}

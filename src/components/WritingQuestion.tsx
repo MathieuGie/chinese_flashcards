@@ -1,16 +1,19 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { grade, type Check, type Pt, type StrokeVerdict } from "@/lib/handwriting";
+import { grade, type Pt } from "@/lib/handwriting";
+import { loadTable, recognize, type Candidate } from "@/lib/recognize";
 
 /**
  * Handwriting recall. The learner draws each character of the word freely — any
- * size, anywhere in the box — and presses Check. The drawing is then normalised
- * (scaled and centred onto the reference character) and compared stroke by stroke
- * with the real stroke order: missing/extra strokes, wrong shapes, strokes out of
- * order or drawn backwards. The reference is shown behind the drawing afterwards.
+ * size, anywhere in the box, in any stroke order — and presses Check. A handwriting
+ * recogniser then lists the 5 characters the drawing looks most like; the answer
+ * counts as right if the target is among them. The candidates show what the drawing
+ * resembled (a wrong radical, a lookalike…), and the correct character is shown
+ * behind the drawing with its stroke order.
  *
  * Stroke data: Make Me a Hanzi via the hanzi-writer-data package on jsDelivr
- * (paths + stroke medians in a 1024-unit box, y-up with the top at 900).
+ * (paths + stroke medians in a 1024-unit box, y-up with the top at 900), and the
+ * compact recognition table public/hanzi-medians.bin (scripts/build-medians.mjs).
  */
 
 export interface WritingResult {
@@ -23,6 +26,7 @@ export interface WritingResult {
 type CharData = { strokes: string[]; medians: Pt[][] };
 type CharResult = { char: string; ok: boolean; issues: number; skipped?: boolean };
 
+const TOP = 5;
 const DATA_URL = (c: string) => `https://cdn.jsdelivr.net/npm/hanzi-writer-data@2.0.1/${encodeURIComponent(c)}.json`;
 const cache = new Map<string, Promise<CharData>>();
 const loadChar = (c: string) => {
@@ -41,9 +45,10 @@ export function WritingQuestion({ chars, onDone }: { chars: string[]; onDone: (r
   const [results, setResults] = useState<CharResult[]>([]);
   const idx = results.length;
 
-  // Fetch every character's data up front so the next one is ready immediately.
+  // Fetch every character's data (and the recognition table) up front.
   useEffect(() => {
     chars.forEach((c) => loadChar(c).catch(() => {}));
+    loadTable().catch(() => {});
   }, [chars]);
 
   const finishChar = (r: CharResult) => {
@@ -87,12 +92,9 @@ export function WritingQuestion({ chars, onDone }: { chars: string[]; onDone: (r
   );
 }
 
-const VERDICT_COLOR: Record<StrokeVerdict, string> = {
-  ok: "var(--jade)",
-  order: "var(--gold)",
-  backwards: "var(--gold)",
-  wrong: "var(--seal)",
-};
+type Result =
+  | { kind: "recognised"; candidates: Candidate[]; rank: number; fit: (p: Pt) => Pt } // rank -1 = not in the top 5
+  | { kind: "gaveUp" };
 
 function CharPad({ char, last, onComplete }: { char: string; last: boolean; onComplete: (r: CharResult) => void }) {
   const svg = useRef<SVGSVGElement>(null);
@@ -100,9 +102,10 @@ function CharPad({ char, last, onComplete }: { char: string; last: boolean; onCo
   const [loadError, setLoadError] = useState(false);
   const [strokes, setStrokes] = useState<Pt[][]>([]);
   const [drawing, setDrawing] = useState<Pt[] | null>(null);
-  const [check, setCheck] = useState<Check | null>(null);
+  const [result, setResult] = useState<Result | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState(false);
   const [overridden, setOverridden] = useState(false);
-  const [gaveUp, setGaveUp] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -121,9 +124,9 @@ function CharPad({ char, last, onComplete }: { char: string; last: boolean; onCo
     return [((e.clientX - r.left) / r.width) * 1024, ((e.clientY - r.top) / r.height) * 1024];
   };
 
-  const done = check !== null;
+  const done = result !== null;
   const down = (e: React.PointerEvent) => {
-    if (done || !data) return;
+    if (done || checking || !data) return;
     (e.target as Element).setPointerCapture?.(e.pointerId);
     setDrawing([toBox(e)]);
   };
@@ -140,20 +143,45 @@ function CharPad({ char, last, onComplete }: { char: string; last: boolean; onCo
     setDrawing(null);
   };
 
-  const runCheck = () => data && setCheck(grade(strokes, data.medians));
-  const giveUp = () => {
+  const runCheck = async () => {
     if (!data) return;
-    setGaveUp(true);
-    setCheck({
-      verdicts: strokes.map(() => "wrong"),
-      missing: [], // just show the answer (in ink), not a wall of red
-      fit: (p) => p,
-      ok: false,
-      summary: "Here's how it's written — follow the numbers for the stroke order.",
-    });
+    setChecking(true);
+    setCheckError(false);
+    try {
+      const candidates = await recognize(strokes, TOP, { char, medians: data.medians });
+      setResult({
+        kind: "recognised",
+        candidates,
+        rank: candidates.findIndex((c) => c.char === char),
+        fit: grade(strokes, data.medians).fit, // only to lay the drawing over the reference
+      });
+    } catch {
+      setCheckError(true);
+    } finally {
+      setChecking(false);
+    }
   };
-  const ok = !!check && !gaveUp && (check.ok || overridden);
-  const issues = gaveUp ? 1 : check ? check.verdicts.filter((v) => v !== "ok").length + check.missing.length : 0;
+
+  const rank = result?.kind === "recognised" ? result.rank : -1;
+  const ok = result?.kind === "recognised" && (rank >= 0 || overridden);
+  const issues = !result ? 0 : result.kind === "gaveUp" || rank !== 0 ? 1 : 0;
+
+  let summary = "";
+  if (result?.kind === "gaveUp") summary = "Here's how it's written — follow the numbers for the stroke order.";
+  else if (result && overridden) summary = "Counted as right.";
+  else if (result?.kind === "recognised") {
+    const first = result.candidates[0]?.char;
+    summary =
+      rank === 0
+        ? `Recognised as ${char} — well done!`
+        : rank > 0
+          ? `Right — though it read a little more like ${first}. ${char} came #${rank + 1}.`
+          : first
+            ? `Not quite — compare with ${char} behind your drawing.`
+            : "Couldn't read that — compare with the character behind your drawing.";
+  }
+
+  const fit = result?.kind === "recognised" ? result.fit : (p: Pt) => p;
 
   return (
     <div className="flex flex-col items-center gap-2 w-full">
@@ -176,33 +204,31 @@ function CharPad({ char, last, onComplete }: { char: string; last: boolean; onCo
             <line x1="1024" y1="0" x2="0" y2="1024" />
           </g>
 
-          {/* reference character with stroke-order numbers, revealed after checking */}
+          {/* the correct character, revealed after checking */}
           {done && data && (
-            <>
-              <g transform="translate(0, 900) scale(1, -1)">
-                {data.strokes.map((d, i) => {
-                  const miss = check!.missing.includes(i);
-                  return <path key={i} d={d} fill={miss ? "var(--seal)" : "var(--ink)"} opacity={miss ? 0.3 : gaveUp ? 0.55 : 0.12} />;
-                })}
-              </g>
-            </>
+            <g transform="translate(0, 900) scale(1, -1)">
+              {data.strokes.map((d, i) => (
+                <path key={i} d={d} fill="var(--ink)" opacity={result.kind === "gaveUp" ? 0.55 : 0.14} />
+              ))}
+            </g>
           )}
 
-          {/* the learner's strokes */}
+          {/* the learner's strokes, laid over the reference after checking */}
           {strokes.map((s, i) => (
             <polyline
               key={i}
               points={(s.length > 1 ? s : [s[0], [s[0][0] + 1, s[0][1] + 1] as Pt])
-                .map((p) => (done ? check!.fit(p) : p).join(","))
+                .map((p) => (done ? fit(p) : p).join(","))
                 .join(" ")}
               fill="none"
-              stroke={done ? VERDICT_COLOR[check!.verdicts[i]] : "var(--ink)"}
+              stroke={done ? (ok ? "var(--jade)" : "var(--seal)") : "var(--ink)"}
               strokeWidth="34"
               strokeLinecap="round"
               strokeLinejoin="round"
-              opacity={done ? 0.85 : 1}
+              opacity={done ? 0.75 : 1}
             />
           ))}
+
           {/* stroke-order numbers on top of everything */}
           {done && data && (
             <g>
@@ -213,7 +239,10 @@ function CharPad({ char, last, onComplete }: { char: string; last: boolean; onCo
                   y={900 - m[0][1]}
                   fontSize="56"
                   fontWeight="600"
-                  fill="var(--ink)" stroke="var(--card)" strokeWidth="10" paintOrder="stroke"
+                  fill="var(--ink)"
+                  stroke="var(--card)"
+                  strokeWidth="10"
+                  paintOrder="stroke"
                   textAnchor="middle"
                   dominantBaseline="central"
                 >
@@ -252,29 +281,45 @@ function CharPad({ char, last, onComplete }: { char: string; last: boolean; onCo
       </div>
 
       {!done ? (
-        <div className="flex items-center gap-2 flex-wrap justify-center">
-          <button className="btn-ghost py-2" onClick={() => setStrokes((s) => s.slice(0, -1))} disabled={!strokes.length}>
-            Undo
-          </button>
-          <button className="btn-ghost py-2" onClick={() => setStrokes([])} disabled={!strokes.length}>
-            Clear
-          </button>
-          <button className="btn-primary py-2" onClick={runCheck} disabled={!strokes.length || !data}>
-            Check
-          </button>
-          <button className="text-sm text-ink-soft underline ml-1" onClick={giveUp} disabled={!data}>
-            I don&apos;t know
-          </button>
+        <div className="flex flex-col items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap justify-center">
+            <button className="btn-ghost py-2" onClick={() => setStrokes((s) => s.slice(0, -1))} disabled={!strokes.length || checking}>
+              Undo
+            </button>
+            <button className="btn-ghost py-2" onClick={() => setStrokes([])} disabled={!strokes.length || checking}>
+              Clear
+            </button>
+            <button className="btn-primary py-2" onClick={runCheck} disabled={!strokes.length || !data || checking}>
+              {checking ? "Reading…" : "Check"}
+            </button>
+            <button className="text-sm text-ink-soft underline ml-1" onClick={() => setResult({ kind: "gaveUp" })} disabled={!data || checking}>
+              I don&apos;t know
+            </button>
+          </div>
+          {checkError && <div className="text-xs text-seal">Couldn&apos;t load the handwriting reader — check your connection and try again.</div>}
         </div>
       ) : (
         <div className="flex flex-col items-center gap-2 text-center max-w-[320px]">
-          <div className={`text-sm ${ok ? "text-jade" : "text-seal"}`}>{overridden ? "Counted as right." : check!.summary}</div>
-          <div className="text-xs text-ink-soft">
-            <span style={{ color: "var(--jade)" }}>■</span> right · <span style={{ color: "var(--gold)" }}>■</span> order or
-            direction · <span style={{ color: "var(--seal)" }}>■</span> wrong or missing · numbers = stroke order
-          </div>
+          {result.kind === "recognised" && result.candidates.length > 0 && (
+            <div className="flex flex-col items-center gap-1">
+              <div className="text-xs text-ink-soft">Your drawing looks like</div>
+              <div className="flex gap-1.5">
+                {result.candidates.map((c, i) => (
+                  <div
+                    key={c.char}
+                    className={`w-11 h-11 rounded-lg border-2 grid place-items-center font-hanzi text-2xl ${
+                      c.char === char ? "border-jade bg-jade/10 text-jade" : i === 0 ? "border-ink/30" : "border-line text-ink-soft"
+                    }`}
+                  >
+                    {c.char}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className={`text-sm ${ok ? "text-jade" : "text-seal"}`}>{summary}</div>
           <div className="flex gap-2">
-            {!ok && !gaveUp && (
+            {result.kind === "recognised" && rank < 0 && !overridden && (
               <button className="btn-ghost py-2" onClick={() => setOverridden(true)}>
                 My writing was right
               </button>

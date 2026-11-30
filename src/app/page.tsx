@@ -132,8 +132,8 @@ export default function Home() {
           <span className="text-sm text-ink-soft w-40">Card direction</span>
           <DirectionPicker value={stats.settings.direction} onChange={(v: DirectionMode) => saveSetting({ direction: v })} />
         </div>
-        <NumberSetting key={`n${stats.settings.newPerDay}`} label="New words per day" value={stats.settings.newPerDay} min={0} max={100} onSave={(v) => saveSetting({ newPerDay: v })} />
-        <NumberSetting key={`s${stats.settings.sessionSize}`} label="Cards per session" value={stats.settings.sessionSize} min={5} max={100} onSave={(v) => saveSetting({ sessionSize: v })} />
+        <NumberSetting key={`n${stats.settings.newPerDay}`} label="New words per day" value={stats.settings.newPerDay} min={0} onSave={(v) => saveSetting({ newPerDay: v })} />
+        <NumberSetting key={`s${stats.settings.sessionSize}`} label="Cards per session" value={stats.settings.sessionSize} min={5} onSave={(v) => saveSetting({ sessionSize: v })} />
         <div className="flex gap-3 text-sm">
           <a href="/api/export" className="text-seal underline">Download backup (JSON)</a>
         </div>
@@ -151,7 +151,7 @@ function Tile({ label, value }: { label: string; value: string | number }) {
   );
 }
 
-function NumberSetting({ label, value, min, max, onSave }: { label: string; value: number; min: number; max: number; onSave: (v: number) => void }) {
+function NumberSetting({ label, value, min, onSave }: { label: string; value: number; min: number; onSave: (v: number) => void }) {
   const [v, setV] = useState(String(value));
   return (
     <div className="flex flex-wrap items-center gap-3">
@@ -160,10 +160,9 @@ function NumberSetting({ label, value, min, max, onSave }: { label: string; valu
         type="number"
         className="input w-24"
         min={min}
-        max={max}
         value={v}
         onChange={(e) => setV(e.target.value)}
-        onBlur={() => Number(v) !== value && v !== "" && onSave(Number(v))}
+        onBlur={() => v !== "" && Number.isFinite(Number(v)) && Number(v) !== value && onSave(Number(v))}
         onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
       />
     </div>
