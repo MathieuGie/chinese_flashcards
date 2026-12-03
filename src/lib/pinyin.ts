@@ -29,6 +29,8 @@ customPinyin({
   怪不得: "guài bu de",
   末得去: "mò děi qù",
   哨子: "shào zi",
+  只招: "zhǐ zhāo",
+  学得更好: "xué de gèng hǎo",
   着急地: "zháo jí de",
   急得不得了: "jí de bù dé liǎo",
   就得决定: "jiù děi jué dìng",
